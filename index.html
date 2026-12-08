@@ -456,6 +456,23 @@ body.demo-mode .topbar{box-shadow:inset 0 3px 0 #C98A3E}
 .wkv .wdet p{font-size:14px;color:#4D4A42;margin:0 0 10px}
 @media (max-width:360px){.wkv .wk-table{grid-template-columns:1fr}.wkv .wk-dish{flex-direction:row;text-align:left;gap:12px;padding:8px 12px}}
 </style>
+<style>
+/* まとめて入力（確認版） */
+.bk-open{margin:10px 0 0 8px}
+.bk-in{width:100%;display:block;margin-top:8px}
+.bk-when{display:flex;align-items:center;gap:10px;margin:12px 0 10px}
+.bk-date{flex:0 1 190px;height:44px}
+.bk-list{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.bk-row{display:flex;align-items:center;gap:8px;background:var(--surface2);border:1px solid var(--line);border-radius:14px;padding:4px 6px 4px 12px}
+.bk-row .bk-name{height:44px;border-color:transparent;background:transparent;padding:0 6px;font-weight:600}
+.bk-row .bk-name:focus{background:var(--surface);border-color:var(--line2)}
+.bk-row.off{background:transparent;border-style:dashed}
+.bk-row.off .bk-name{color:var(--ink3);text-decoration:line-through}
+.bk-row.off .plate{opacity:.35}
+.bk-st{flex:none;font-size:13px;font-weight:700;color:var(--amber)}
+.bk-st:empty{display:none}
+.bk-x{flex:none}
+</style>
 </head>
 <body>
 <div class="app">
@@ -894,7 +911,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api;
    ・架空データのみ。外部送信なし。保存はこのブラウザ内（デモ用）だけ。
    ・表示する「気づき」はデモ用シナリオ。医学的分析ではありません。
    ========================================================= */
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const SCHEMA = 1;                 // 記録の形の版。形を変えるときは MIGRATIONS に変換を足す
 const AUTO_CLASSIFY = false;      // 比較の自動分類・気づきの自動表示（検証が済むまで無効）
 const DEMO_TODAY = '2026-11-22';
@@ -2019,7 +2036,7 @@ function recSheet(){
       ${other.length?`<details style="margin-top:10px"><summary class="small" style="cursor:pointer;min-height:36px;display:flex;align-items:center">ほかの履歴（${other.length}）</summary><div class="chips" style="margin-top:6px">${other.map(x=>`<button class="chip" data-a="addItem" data-name="${esc(x)}">${esc(x)}</button>`).join('')}</div></details>`:''}
       <div class="inrow" style="margin-top:14px"><input class="inp" id="mealIn" placeholder="短く入力（例：そば、焼き魚）" maxlength="30" enterkeyhint="done" value="${esc(R.pending[k]||'')}" aria-label="${SLOTL[k]}に食べたものを入力"><button class="btn sec" data-a="addText">追加</button></div>
       <p class="small" id="pendHint" style="margin-top:4px;${(R.pending[k]||'').trim()?'':'display:none'}">入力中の内容は、「追加」を押す前でも下書きとして残ります。</p>
-      <button class="opt sm" style="margin-top:10px" data-a="mealNone" aria-pressed="${m.none}">${SLOTL[k]}は食べていない</button>
+      <button class="opt sm" style="margin-top:10px" data-a="mealNone" aria-pressed="${m.none}">${SLOTL[k]}は食べていない</button><button class="opt sm bk-open" data-a="bulkOpen">まとめて入力</button>
       ${k==='d'?`<div class="q">夕食の時刻 <small>おおまかに</small></div><div class="seg">${DTIMES.map(([t,l])=>`<button class="opt sm" data-a="set" data-k="dinnerTime" data-v="${t}" aria-pressed="${r.dinnerTime===t||(r.dinnerTime&&dtLabel(r.dinnerTime)===l&&!DTIMES.some(x=>x[0]===r.dinnerTime))}">${l}</button>`).join('')}</div>`:''}
     </div>
     <div class="q">今日の食事で、あったもの・なかったもの <small>任意・押していない項目は「未記録」</small></div>
@@ -2248,6 +2265,122 @@ VIEWS.wkIns=()=>{
 };
 TITLES.wkIns='ひとつの気づき';
 A.wkIns=()=>go('wkIns');
+
+/* まとめて入力（確認版） */
+/* ===== まとめて入力（確認版）=====
+   貼り付けた料理名を、読点・カンマ・改行で分けて、選んだ日と食事に「追加」する。
+   - 名前は書いたまま使う（食材・量・カロリー・分類は決めない）
+   - 既存の記録に足すだけ（同じ名前は重ねない・ほかの項目は変えない）
+   - 記録の形は変えない（バックアップ・読み込みはそのまま） */
+const BK_SLOTS=[['b','朝食'],['l','昼食'],['d','夕食'],['s','間食']];
+const BK_L=Object.fromEntries(BK_SLOTS);
+const BK_MAX=30, BK_N=20;
+/* 区切り：読点（、､）・カンマ（,，）・改行。行頭の「- 」「・」「1.」などの箇条書きの印と、末尾の「。」は外す */
+function bkSplit(text){
+  const out=[];
+  for(const part of String(text||'').split(/[、､,，\r\n]+/)){
+    const s=part.trim().replace(/^(?:[-*•・●○◦▪]|\d{1,2}[.)．）]|[①-⑳])\s*/,'').replace(/[。．.]+$/,'').replace(/\s+/g,' ').trim();
+    if(s && !out.includes(s)) out.push(s);
+  }
+  return out.slice(0,BK_N);
+}
+function bkValidDate(d){ return /^\d{4}-\d{2}-\d{2}$/.test(d||'') && d<=TODAY; }
+/* 登録先にすでにある料理（いま開いている日なら入力中の内容、ほかの日なら保存済みの記録） */
+function bkTarget(B){
+  if(B.date===ui.rec.date) return ui.rec.data.meals[B.slot].items;
+  const r=S().days[B.date]; return r&&r.meals&&r.meals[B.slot]?r.meals[B.slot].items:[];
+}
+function bkState(B,c,i){
+  const n=c.name.trim();
+  if(c.off||!n) return 'off';
+  if(n.length>BK_MAX) return 'long';
+  if(bkValidDate(B.date)&&bkTarget(B).includes(n)) return 'dup';
+  if(B.cands.slice(0,i).some(x=>!x.off&&x.name.trim()===n)) return 'dup';
+  return 'add';
+}
+function bkWill(B){ return B.cands.map((c,i)=>[c,bkState(B,c,i)]).filter(([,s])=>s==='add').map(([c])=>c.name.trim()); }
+function bkCanSave(B){ return !B.busy && bkValidDate(B.date) && !B.cands.some((c,i)=>bkState(B,c,i)==='long') && bkWill(B).length>0; }
+const BK_NOTE={dup:'登録済み',long:BK_MAX+'字まで'};
+function bkList(B){
+  if(!B.cands.length) return '';
+  return `<div class="bk-list">${B.cands.map((c,i)=>{ const s=bkState(B,c,i); return `<div class="bk-row${c.off?' off':''}" data-i="${i}">
+    <span class="plate" style="background:${plateColor(c.name.trim()||'-')}"></span>
+    <input class="inp bk-name" data-i="${i}" value="${esc(c.name)}" ${c.off?'disabled':''} enterkeyhint="done" aria-label="${i+1}品目の料理名">
+    <span class="bk-st" id="bkSt${i}">${BK_NOTE[s]||''}</span>
+    <button class="opt sm bk-x" data-a="bulkOff" data-i="${i}" aria-pressed="${!!c.off}" aria-label="${esc(c.name)}を${c.off?'戻す':'外す'}">${c.off?'戻す':'外す'}</button></div>`; }).join('')}</div>`;
+}
+/* 登録ボタンに、選んでいる日付と食事を出す（例：12月8日の夕食に登録）。確認の画面は出さない */
+function bkSaveLabel(B){ return bkValidDate(B.date) ? `${+B.date.slice(5,7)}月${+B.date.slice(8,10)}日の${BK_L[B.slot]}に登録` : '登録'; }
+function bkSheet(){
+  const B=ui.bulk;
+  const rel=B.date===TODAY?'今日':B.date===addDays(TODAY,-1)?'昨日':'';
+  return `<div class="scrim" data-a="bulkBack"></div>
+  <section class="sheet" role="dialog" aria-modal="true" aria-label="まとめて入力">
+    <div class="grab" aria-hidden="true"></div>
+    <div class="sh-head"><span class="t">まとめて入力</span><button class="iconbtn" data-a="bulkBack" aria-label="食事の入力に戻る">${I.close}</button></div>
+    <div class="sh-body" id="shBody">
+      <textarea class="inp bk-in" id="bkIn" maxlength="1000" placeholder="例：ごはん、とんかつ、ポテトサラダ" aria-label="料理名をまとめて貼り付け">${esc(B.text)}</textarea>
+      <div class="bk-when"><input type="date" class="inp bk-date" id="bkDate" value="${esc(B.date)}" max="${TODAY}" aria-label="日付">${rel?`<span class="tag">${rel}</span>`:''}</div>
+      <div class="slots" role="group" aria-label="食事">${BK_SLOTS.map(([k,l])=>`<button class="slot" data-a="bulkSlot" data-v="${k}" aria-pressed="${B.slot===k}">${l}</button>`).join('')}</div>
+      <div id="bkList">${bkList(B)}</div>
+    </div>
+    <div class="sh-foot"><button class="btn ghost" data-a="bulkBack">戻る</button><span class="sp"></span><button class="btn" id="bkSave" data-a="bulkSave" ${bkCanSave(B)?'':'disabled'}>${bkSaveLabel(B)}</button></div>
+  </section>`;
+}
+/* 入力のたびに作り直さず、候補と登録ボタンだけを更新する（入力中の文字・カーソルを保つ） */
+function bkRefresh(listToo){
+  const B=ui.bulk; if(!B) return;
+  if(listToo){ const l=document.getElementById('bkList'); if(l) l.innerHTML=bkList(B); }
+  else B.cands.forEach((c,i)=>{ const el=document.getElementById('bkSt'+i); if(el) el.textContent=BK_NOTE[bkState(B,c,i)]||''; });
+  const b=document.getElementById('bkSave'); if(b){ b.disabled=!bkCanSave(B); b.textContent=bkSaveLabel(B); }
+}
+function bkReparse(B){
+  const prev=B.cands;   // 同じ元の名前の候補は、直した名前・外した状態を引き継ぐ
+  B.cands=bkSplit(B.text).map(src=>{ const p=prev.find(x=>x.src===src); return p?p:{src,name:src,off:false}; });
+}
+/* 記録シートに組み込む（シートが開いている記録と結びつけ、別の記録を開いたら出さない） */
+const _bkRecSheet=recSheet;
+recSheet=function(){ return ui.bulk&&ui.rec&&ui.bulk.rec===ui.rec ? bkSheet() : _bkRecSheet(); };
+const _bkCloseRec=closeRec;
+closeRec=function(){ if(ui.bulk&&ui.rec&&ui.bulk.rec===ui.rec){ A.bulkBack(); return; } ui.bulk=null; _bkCloseRec(); };
+Object.assign(A,{
+  bulkOpen:()=>{ if(!ui.rec) return; ui.bulk={rec:ui.rec,text:'',cands:[],date:ui.rec.date,slot:ui.rec.slot,busy:false}; renderOverlay(); },
+  bulkBack:()=>{ ui.bulk=null; renderOverlay(); },
+  bulkSlot:d=>{ ui.bulk.slot=d.v; rerenderSheet(); },
+  bulkOff:d=>{ const c=ui.bulk.cands[+d.i]; if(!c) return; c.off=!c.off; bkRefresh(true); },
+  bulkSave:()=>{
+    const B=ui.bulk, RC=ui.rec;
+    if(!B||!RC||B.rec!==RC||!bkCanSave(B)) return;
+    B.busy=true; const btn=document.getElementById('bkSave'); if(btn) btn.disabled=true;   // 連打しても1回だけ
+    const names=bkWill(B), slot=B.slot, date=B.date;
+    const msg=`${date===TODAY?'今日':md(date)}の${BK_L[slot]}に${names.length}件追加しました`;
+    if(date===RC.date){
+      // 開いている日：入力中の記録に足して、いつもの「保存」で保存する
+      const m=RC.data.meals[slot]; for(const n of names) if(!m.items.includes(n)) m.items.push(n); m.none=false;
+      RC.slot=slot; RC.dirty=true; ui.bulk=null; saveRec();   // 書きかけは先に残さない（「取り消す」で登録前に戻るように）
+      if(!ui.rec) toast(msg,true);
+      return;
+    }
+    // ほかの日：保存済みの記録に足す（なければ新しい記録）。開いている日の入力中の内容はそのまま
+    const st=S(); snapshot();
+    const rec=st.days[date]?clone(st.days[date]):blankRec();
+    const m=rec.meals[slot]; for(const n of names) if(!m.items.includes(n)) m.items.push(n); m.none=false;
+    rec.savedAt=new Date().toISOString(); st.days[date]=rec;
+    for(const n of names){ st.history[slot][n]=(st.history[slot][n]||0)+1; }
+    persist();
+    if(MODE==='real'){ if(!window.__R.meta.firstRecordAt){ window.__R.meta.firstRecordAt=new Date().toISOString(); saveMeta(); } dailySnapshotSoon(); }
+    ui.bulk=null; render(); toast(msg,true);
+  },
+});
+document.addEventListener('input',e=>{
+  const B=ui.bulk; if(!B) return; const t=e.target;
+  if(t.id==='bkIn'){ B.text=t.value; bkReparse(B); bkRefresh(true); }
+  else if(t.id==='bkDate'){ B.date=t.value; bkRefresh(true); }
+  else if(t.classList&&t.classList.contains('bk-name')){ const c=B.cands[+t.dataset.i]; if(c){ c.name=t.value; bkRefresh(false); } }
+});
+document.addEventListener('change',e=>{ if(ui.bulk&&e.target.id==='bkDate') rerenderSheet(); });   // 「今日・昨日」の札を合わせる
+document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.isComposing&&e.target.classList&&e.target.classList.contains('bk-name')){ e.preventDefault(); e.target.blur(); } });
+['bulkOpen','bulkSave'].forEach(a=>EDIT_ACTS.add(a));   // 閲覧専用・保護中は動かさない（既存の仕組み）
 
 window.__R=R;
 window.__app={R,A,ui,go:(n,p)=>{ui.stack=[];go(n,p||{});},tab:t=>setTab(t),open:(d,o)=>openRec(d,o||{}),makeBackup,readBackupText,onFileChosen,doImport,parseWx,fetchWeather,jstToday,listSnapshots,mode:()=>MODE,today:()=>TODAY,S,flushDone:()=>R.writing||Promise.resolve()};
